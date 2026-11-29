@@ -45,12 +45,23 @@ function request(opts) {
 	if (!client)
 		return { ok: false, status: 0, body: '', error: 'No HTTPS client (uclient-fetch/curl) found' };
 
-	let tmp_body = null;
-	if (body != null) {
-		tmp_body = sprintf('/tmp/ddnsox-req-%d-%d.tmp', time(), clock()[1]);
-		fs.writefile(tmp_body, '' + body);
-	}
+	let write_private_tmp = (prefix, content) => {
+		let path = sprintf('/tmp/%s-%d-%d.tmp', prefix, time(), clock()[1]);
+		let fd = fs.open(path, 'w', 384); // 0600
+		if (fd) {
+			fd.write('' + content);
+			fd.close();
+			return path;
+		}
+		fs.writefile(path, '' + content);
+		return path;
+	};
 
+	let tmp_body = null;
+	if (body != null)
+		tmp_body = write_private_tmp('ddnsox-req', body);
+
+	let tmp_cfg = null;
 	let cmd_parts = [];
 	let bind_dev = opts?.bind_device ? trim(opts.bind_device) : '';
 	let proxy_url = opts?.proxy ? trim(opts.proxy) : '';
@@ -61,8 +72,16 @@ function request(opts) {
 		if (proxy_url)
 			push(cmd_parts, '-x', proxy_url);
 		push(cmd_parts, '-w', '\n__DDNSOX_STATUS__:%{http_code}');
-		for (let k, v in headers)
-			push(cmd_parts, '-H', sprintf('%s: %s', k, v));
+		let cfg_lines = [];
+		for (let k, v in headers) {
+			let hdr = replace(sprintf('%s: %s', k, v), /[\r\n]+/g, '');
+			hdr = replace(replace(hdr, '\\', '\\\\'), '"', '\\"');
+			push(cfg_lines, sprintf('header = "%s"', hdr));
+		}
+		if (length(cfg_lines) > 0) {
+			tmp_cfg = write_private_tmp('ddnsox-hdr', join('\n', cfg_lines) + '\n');
+			push(cmd_parts, '-K', tmp_cfg);
+		}
 		if (tmp_body)
 			push(cmd_parts, '--data-binary', '@' + tmp_body);
 		push(cmd_parts, url);
@@ -83,12 +102,14 @@ function request(opts) {
 	let proc = fs.popen(cmdline, 'r');
 	if (!proc) {
 		if (tmp_body) fs.unlink(tmp_body);
+		if (tmp_cfg) fs.unlink(tmp_cfg);
 		return { ok: false, status: 0, body: '', error: 'Failed to execute HTTP client' };
 	}
 
 	let raw = proc.read('all') || '';
 	let rc = proc.close();
 	if (tmp_body) fs.unlink(tmp_body);
+	if (tmp_cfg) fs.unlink(tmp_cfg);
 
 	if (client == 'curl') {
 		let marker = '\n__DDNSOX_STATUS__:';

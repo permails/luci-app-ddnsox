@@ -5,9 +5,6 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-msgid "Dynamic DNS"
-msgstr "动态 DNS"
-
 msgid "Overview"
 msgstr "概览"
 
