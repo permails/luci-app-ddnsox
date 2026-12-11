@@ -153,7 +153,7 @@ function probe_public_url(urls, family, bind_device) {
 		let candidate = trim(res.body);
 		let m = (family == 6)
 			? match(candidate, /([0-9a-fA-F:]+:[0-9a-fA-F:]+)/)
-			: match(candidate, /(\d{1,3}(?:\.\d{1,3}){3})/);
+			: match(candidate, /([0-9]{1,3}(\.[0-9]{1,3}){3})/);
 		if (!m) continue;
 		let arr = iptoarr(m[1]);
 		if (!arr) continue;
