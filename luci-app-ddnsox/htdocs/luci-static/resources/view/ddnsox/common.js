@@ -91,6 +91,17 @@ var SHARED_CSS = `
 	display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
 	margin: 4px 0 10px 0 !important;
 }
+.ddnsox-inline-status {
+	margin-left: auto;
+	font-weight: 500; font-size: 12px;
+	padding: 3px 11px; border-radius: 999px;
+	border: 1px solid var(--border-color-low);
+	opacity: 0; transition: opacity 0.2s ease;
+	pointer-events: none;
+}
+.ddnsox-inline-status.is-visible {
+	opacity: 1;
+}
 #cbi-ddnsox > h2:not(.ddnsox-page-title) {
 	margin: 4px 0 22px 0 !important;
 }
@@ -253,11 +264,11 @@ var SHARED_CSS = `
 .ddnsox-panel-body {
 	border-radius: 8px; border: 1px solid var(--border-color-medium);
 	background: var(--background-color-high);
-	overflow-x: auto; overflow-y: hidden;
+	overflow: hidden;
 	box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
 }
 .ddnsox-panel-body .table {
-	margin: 0; border: none; width: 100%;
+	margin: 0; border: none; width: 100%; table-layout: auto;
 }
 .ddnsox-panel-body .tr.table-titles {
 	background: color-mix(in srgb, var(--background-color-low) 40%, var(--background-color-high));
@@ -281,7 +292,7 @@ var SHARED_CSS = `
 	width: 1%; white-space: nowrap;
 }
 .ddnsox-panel-body .td.cbi-section-actions > div {
-	display: inline-flex; flex-wrap: nowrap; gap: 6px; justify-content: flex-end;
+	display: inline-flex; flex-wrap: nowrap; gap: 5px; justify-content: flex-end;
 }
 .ddnsox-panel-body .tr.placeholder {
 	height: 52px; line-height: 52px; padding: 0 16px;
@@ -289,17 +300,22 @@ var SHARED_CSS = `
 }
 .ddnsox-table-footer {
 	display: flex; align-items: center; justify-content: space-between;
-	padding: 10px 16px; gap: 8px;
+	padding: 10px 16px; gap: 8px; flex-wrap: wrap;
 	border-top: 1px solid var(--border-color-low);
 	background: color-mix(in srgb, var(--background-color-low) 40%, var(--background-color-high));
 }
 
 .ddnsox-mono {
 	font-family: var(--font-mono, monospace); font-size: 12px;
+	overflow-wrap: anywhere; word-break: break-all; line-height: 1.45;
 }
 .ddnsox-ellipsis {
-	max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+	max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 	display: inline-block; vertical-align: bottom;
+}
+@media screen and (max-width: 1120px) {
+	.ddnsox-panel-body { overflow-x: auto; }
+	.ddnsox-panel-body .td.cbi-section-actions > div { flex-wrap: wrap; }
 }
 
 /* ===== Settings Single Outer Card & Upstream CBI Tabmenu ===== */

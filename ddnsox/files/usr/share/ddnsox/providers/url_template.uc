@@ -10,10 +10,25 @@ function split_host_domain(fqdn) {
 	};
 }
 
+function format_response_err(body) {
+	let m1 = match(body, /<Err1>([^<]+)<\/Err1>/);
+	let m2 = match(body, /<ResponseString>([^<]+)<\/ResponseString>/);
+	let md = match(body, /<Description>([^<]+)<\/Description>/);
+	if (m1 || m2 || md) {
+		let msg = m1 ? trim(m1[1]) : (md ? trim(md[1]) : '');
+		if (m2 && trim(m2[1]) && trim(m2[1]) != msg)
+			msg = msg ? (msg + ': ' + trim(m2[1])) : trim(m2[1]);
+		if (msg) return msg;
+	}
+	let plain = trim(replace(body, /<[^>]+>/g, ' '));
+	plain = replace(plain, /[ \t\r\n]+/g, ' ');
+	return length(plain) > 160 ? (substr(plain, 0, 157) + '...') : (plain || 'Provider returned unexpected response');
+}
+
 function update(ctx) {
-	let tpl = trim(ctx.custom_url || ((ctx.rrtype == 'AAAA') ? ctx.url_v6 : ctx.url_v4) || ctx.url_v4 || '');
+	let tpl = trim(ctx.custom_url || ((ctx.rrtype == 'AAAA') ? (ctx.url_v6 || '') : (ctx.url_v4 || '')));
 	if (!tpl)
-		return { ok: false, fatal: true, code: 'missing_url', message: 'No update URL template configured for this provider/IP family' };
+		return { ok: false, fatal: true, code: 'unsupported_ip_family', message: 'Provider does not support ' + ctx.rrtype + ' updates' };
 
 	let hd = split_host_domain(ctx.domain);
 	let url = tpl;
@@ -48,11 +63,11 @@ function update(ctx) {
 	if (expected && length(expected) > 0) {
 		let pat = regexp(expected, 'i');
 		if (match(body, pat))
-			return { ok: true, fatal: false, code: 'ok', message: body || 'Updated' };
-		return { ok: false, fatal: false, code: 'unexpected_response', message: body || 'Provider did not return expected answer' };
+			return { ok: true, fatal: false, code: 'ok', message: 'Updated' };
+		return { ok: false, fatal: false, code: 'unexpected_response', message: format_response_err(body) };
 	}
 
-	return { ok: true, fatal: false, code: 'ok', message: body || 'Updated' };
+	return { ok: true, fatal: false, code: 'ok', message: 'Updated' };
 }
 
 export { update };

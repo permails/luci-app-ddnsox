@@ -70,9 +70,24 @@ function normalize_domain(raw) {
 	return replace(s, /^\.+|\.+$/g, '');
 }
 
+function rule_changed(a, b) {
+	if (!a || !b) return true;
+	let keys_to_cmp = [
+		'enabled', 'provider', 'domain', 'ip_mode', 'username', 'password',
+		'param_opt', 'interface', 'ip_source', 'allow_private_ip', 'ttl',
+		'proxied', 'custom_url', 'proxy', 'dns_server', 'force_interval'
+	];
+	for (let k in keys_to_cmp) {
+		if (a[k] != b[k])
+			return true;
+	}
+	return false;
+}
+
 function load_config() {
 	let u = cursor();
 	u.load('ddnsox');
+	let prev_rules = rules_cfg;
 	let g = u.get_all('ddnsox', 'global') || {};
 	global_cfg = {
 		enabled: (g.enabled != '0'),
@@ -89,6 +104,7 @@ function load_config() {
 
 	state.configure(global_cfg);
 
+	let changed_ids = {};
 	rules_cfg = {};
 	rule_order = [];
 	u.foreach('ddnsox', 'rule', (sec) => {
@@ -116,9 +132,12 @@ function load_config() {
 		};
 		rules_cfg[id] = r;
 		push(rule_order, id);
+		if (rule_changed(prev_rules[id], r))
+			changed_ids[id] = true;
 		state.init_rule(r);
 	});
 	state.prune_rules(rule_order);
+	return changed_ids;
 }
 
 function refresh_wan_snapshot() {
@@ -287,9 +306,22 @@ process_rule = function(id, force) {
 		return;
 	}
 
+	let meta = providers_meta[rule.provider] || {};
+	if (rule.ip_mode == 'ipv6' && meta.supports_ipv6 === false) {
+		state.set_rule_state(id, {
+			state: 'error',
+			error_code: 'ipv6_unsupported',
+			error_message: 'Provider ' + rule.provider + ' does not support IPv6',
+			next_check: 0
+		});
+		return;
+	}
+
 	state.set_rule_state(id, { state: 'probing', last_check: time() });
 
-	let families = (rule.ip_mode == 'ipv4') ? [4] : (rule.ip_mode == 'ipv6' ? [6] : [4, 6]);
+	let families = (rule.ip_mode == 'ipv4') ? [4]
+		: ((rule.ip_mode == 'ipv6') ? [6]
+		: ((meta.supports_ipv6 === false) ? [4] : [4, 6]));
 	let any_ok = false;
 	let any_updated = false;
 	let fatal_err = null;
@@ -319,13 +351,15 @@ process_rule = function(id, force) {
 		return;
 	}
 
-	if (temp_err && !(rule.ip_mode == 'dual' && any_ok)) {
+	if (temp_err) {
 		let retries = (cur?.retry_count || 0) + 1;
 		let delay = state.compute_backoff(retries);
 		patch.state = 'backoff';
 		patch.retry_count = retries;
 		patch.error_code = temp_err.code;
 		patch.error_message = temp_err.message;
+		if (any_updated)
+			patch.last_update = time();
 		state.set_rule_state(id, patch);
 		schedule_rule(id, delay);
 		return;
@@ -419,9 +453,19 @@ function setup_ubus() {
 			args: {},
 			call: () => {
 				state.log('info', 'daemon', 'Reloading configuration via ubus');
-				load_config();
-				for (let rid in rule_order)
-					manual_sync_queue[rid] = false;
+				let changed = load_config();
+				for (let rid in keys(manual_sync_queue)) {
+					if (!rules_cfg[rid])
+						delete manual_sync_queue[rid];
+				}
+				for (let rid in keys(rule_next_check)) {
+					if (!rules_cfg[rid])
+						delete rule_next_check[rid];
+				}
+				for (let rid, is_chg in changed) {
+					if (is_chg)
+						manual_sync_queue[rid] = false;
+				}
 				return { reloaded: true };
 			}
 		}
@@ -448,22 +492,26 @@ function main() {
 
 	main_tick_timer = uloop.timer(300, function tick() {
 		let now = time();
+		let next_delay = 1000;
 		try {
 			if (!startup_done) {
 				startup_done = true;
 				last_snapshot_at = now;
 				process_all(false);
 			} else {
-				if (length(keys(manual_sync_queue)) > 0) {
-					let q = manual_sync_queue;
-					manual_sync_queue = {};
-					refresh_wan_snapshot();
-					last_snapshot_at = now;
-					for (let rid, f in q)
-						process_rule(rid, f);
-				}
-
-				if (netifd_pending_at > 0 && now >= netifd_pending_at) {
+				let q_keys = keys(manual_sync_queue);
+				if (length(q_keys) > 0) {
+					let rid = q_keys[0];
+					let f = manual_sync_queue[rid];
+					delete manual_sync_queue[rid];
+					if (now - last_snapshot_at >= 5) {
+						refresh_wan_snapshot();
+						last_snapshot_at = now;
+					}
+					process_rule(rid, f);
+					if (length(keys(manual_sync_queue)) > 0)
+						next_delay = 50;
+				} else if (netifd_pending_at > 0 && now >= netifd_pending_at) {
 					let ifaces_snap = netifd_pending_ifaces;
 					netifd_pending_at = 0;
 					netifd_pending_ifaces = {};
@@ -473,27 +521,31 @@ function main() {
 						let r = rules_cfg[id];
 						if (!r || !r.enabled) continue;
 						if (r.interface == 'auto' || ifaces_snap[r.interface])
-							process_rule(id, false);
+							manual_sync_queue[id] = false;
 					}
-				}
+					if (length(keys(manual_sync_queue)) > 0)
+						next_delay = 50;
+				} else {
+					if (now - last_snapshot_at >= global_cfg.check_interval) {
+						last_snapshot_at = now;
+						refresh_wan_snapshot();
+					}
 
-				if (now - last_snapshot_at >= global_cfg.check_interval) {
-					last_snapshot_at = now;
-					refresh_wan_snapshot();
-				}
-
-				for (let id in rule_order) {
-					let due = rule_next_check[id];
-					if (due && now >= due) {
-						delete rule_next_check[id];
-						process_rule(id, false);
+					for (let id in rule_order) {
+						let due = rule_next_check[id];
+						if (due && now >= due) {
+							delete rule_next_check[id];
+							process_rule(id, false);
+							next_delay = 50;
+							break;
+						}
 					}
 				}
 			}
 		} catch (e) {
 			state.log('error', 'daemon', 'Tick loop error: ' + e);
 		}
-		main_tick_timer.set(1000);
+		main_tick_timer.set(next_delay);
 	});
 
 	if (type(uloop.signal) == 'function') {

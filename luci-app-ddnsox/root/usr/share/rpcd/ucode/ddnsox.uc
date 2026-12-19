@@ -2,6 +2,7 @@
 
 import * as fs from 'fs';
 import * as ubus from 'ubus';
+import { cursor } from 'uci';
 import * as migrate from '/usr/share/ddnsox/lib/migrate.uc';
 
 const REGISTRY_PATH = '/usr/share/ddnsox/providers/registry.json';
@@ -17,16 +18,58 @@ function call_daemon(method, args) {
 	return res || { _ubus_error: err };
 }
 
+function get_stopped_overview() {
+	let pmap = {};
+	let raw = fs.readfile(REGISTRY_PATH);
+	if (raw) {
+		try {
+			let parsed = json(raw);
+			for (let p in (parsed?.providers || []))
+				pmap[p.id] = p.name;
+		} catch (e) {}
+	}
+	let list = [];
+	let u = cursor();
+	u.load('ddnsox');
+	u.foreach('ddnsox', 'rule', (sec) => {
+		let p_id = sec.provider || 'dyndns2';
+		push(list, {
+			id: sec['.name'],
+			enabled: (sec.enabled != '0'),
+			provider: p_id,
+			provider_name: pmap[p_id] || p_id,
+			domain: sec.domain || sec['.name'],
+			ip_mode: sec.ip_mode || 'dual',
+			state: 'disabled',
+			v4: { probed_ip: null, dns_ip: null, dns_source: null, in_sync: false },
+			v6: { probed_ip: null, dns_ip: null, dns_source: null, in_sync: false },
+			last_update: 0,
+			last_check: 0,
+			next_check: 0,
+			retry_count: 0,
+			error_code: null,
+			error_message: null
+		});
+	});
+	return {
+		daemon: { running: false, uptime: 0, version: '26.11.24', wan_v4: {}, wan_v6: {} },
+		summary: { total: length(list), synced: 0, updating: 0, error: 0, disabled: length(list) },
+		rules: list,
+		has_legacy_config: migrate.has_legacy_config()
+	};
+}
+
 const methods = {
 	get_overview: {
 		call: function() {
 			let st = call_daemon('status', {});
 			let running = !!(st && !st._ubus_error && st.daemon?.running);
+			if (!running)
+				return get_stopped_overview();
 			return {
-				daemon: running ? st.daemon : { running: false, uptime: 0, version: '1.0.0', wan_v4: {}, wan_v6: {} },
-				daemon: running ? st.daemon : { running: false, uptime: 0, version: '26.11.24', wan_v4: {}, wan_v6: {} },
-				summary: running ? st.summary : { total: 0, synced: 0, updating: 0, error: 0, disabled: 0 },
-				rules: running ? (st.rules || []) : [],
+				daemon: st.daemon,
+				summary: st.summary,
+				rules: st.rules || [],
 				has_legacy_config: migrate.has_legacy_config()
 			};
 		}
@@ -93,11 +136,12 @@ const methods = {
 			let act = req.args?.action;
 			if (!ALLOWED_ACTIONS[act])
 				return { ok: false, error: 'Invalid service action' };
-			let conn = ubus.connect();
-			if (!conn)
-				return { ok: false, error: 'ubus connection failed' };
-			conn.call('rc', 'init', { name: 'ddnsox', action: act });
-			conn.disconnect();
+			if (act == 'reload') {
+				let res = call_daemon('reload', {});
+				if (res && !res._ubus_error)
+					return { ok: true, action: act, reloaded: true };
+			}
+			system(sprintf('/etc/init.d/ddnsox %s >/dev/null 2>&1 &', act));
 			return { ok: true, action: act };
 		}
 	},
