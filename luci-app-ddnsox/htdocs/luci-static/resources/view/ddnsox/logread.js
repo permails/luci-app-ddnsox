@@ -49,20 +49,35 @@ return view.extend({
 
 		var textarea = E('textarea', { readonly: 'readonly', wrap: 'off' },
 			this.formatLines(initLog.lines));
+		var reqGate = ddnsox.createRequestGate();
+		var inFlight = false;
+		var searchTimer = null;
 
 		function fetchLogs() {
+			if (!textarea.isConnected)
+				return Promise.resolve();
+			var ticket = reqGate.next();
 			var atBottom = (textarea.scrollHeight - textarea.scrollTop - textarea.clientHeight) < 24;
 			return ddnsox.rpc.getLogs(ruleSelect.value, levelSelect.value, searchInput.value.trim(), 300).then(function(data) {
-				var lines = data.lines || [];
+				if (!reqGate.isLatest(ticket) || !textarea.isConnected)
+					return;
+				var lines = (data && data.lines) || [];
 				countPill.textContent = String(lines.length);
 				textarea.value = self.formatLines(lines);
 				if (atBottom)
 					textarea.scrollTop = textarea.scrollHeight;
+			}).catch(function(err) {
+				if (!reqGate.isLatest(ticket))
+					return;
+				ddnsox.showToast((err && err.message) ? err.message : _('Failed to load logs.'), 'warn');
 			});
 		}
 
 		var refreshBtn = E('button', { type: 'button', 'class': 'cbi-button cbi-button-action' }, _('Refresh'));
-		refreshBtn.addEventListener('click', fetchLogs);
+		refreshBtn.addEventListener('click', function() {
+			clearTimeout(searchTimer);
+			fetchLogs();
+		});
 
 		var topBtn = E('button', { type: 'button', 'class': 'cbi-button cbi-button-neutral' }, '↑ ' + _('Top'));
 		topBtn.addEventListener('click', function() { textarea.scrollTop = 0; });
@@ -70,11 +85,27 @@ return view.extend({
 		var bottomBtn = E('button', { type: 'button', 'class': 'cbi-button cbi-button-neutral' }, '↓ ' + _('Bottom'));
 		bottomBtn.addEventListener('click', function() { textarea.scrollTop = textarea.scrollHeight; });
 
-		levelSelect.addEventListener('change', fetchLogs);
-		ruleSelect.addEventListener('change', fetchLogs);
-		searchInput.addEventListener('input', fetchLogs);
+		levelSelect.addEventListener('change', function() {
+			clearTimeout(searchTimer);
+			fetchLogs();
+		});
+		ruleSelect.addEventListener('change', function() {
+			clearTimeout(searchTimer);
+			fetchLogs();
+		});
+		searchInput.addEventListener('input', function() {
+			clearTimeout(searchTimer);
+			searchTimer = setTimeout(fetchLogs, 220);
+		});
 
-		poll.add(fetchLogs, 5);
+		poll.add(function() {
+			if (!textarea.isConnected || inFlight)
+				return;
+			inFlight = true;
+			return fetchLogs().finally(function() {
+				inFlight = false;
+			});
+		}, 5);
 
 		return E('div', { id: 'cbi-ddnsox' }, [
 			styleEl,

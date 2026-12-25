@@ -123,7 +123,7 @@ msgid "%d active, %d stopped"
 msgstr "%d 个运行中，%d 个已停用"
 
 msgid "DDNSox Daemon"
-msgstr "DDNSox 守护进程"
+msgstr "动态域名服务守护进程"
 
 msgid "Stopped"
 msgstr "已停止"
@@ -333,7 +333,7 @@ msgid "Control the ucode background daemon and safety-net fallback verification 
 msgstr "控制 ucode 后台守护进程及兜底定时校验周期。"
 
 msgid "Enable DDNSox Daemon"
-msgstr "启用 DDNSox 守护进程"
+msgstr "启用动态域名服务守护进程"
 
 msgid "Fallback Check Interval (s)"
 msgstr "兜底校验间隔 (秒)"
@@ -393,10 +393,10 @@ msgid "Migrated %d rule(s) from legacy /etc/config/ddns."
 msgstr "已从旧版 /etc/config/ddns 迁移 %d 条规则。"
 
 msgid "Dynamic DNS (DDNSox)"
-msgstr "动态 DNS (DDNSox)"
+msgstr "动态域名服务"
 
 msgid "Unable to retrieve DDNSox status"
-msgstr "无法获取 DDNSox 运行状态"
+msgstr "无法获取动态域名服务状态"
 
 msgid "Domain"
 msgstr "域名"
@@ -415,3 +415,27 @@ msgstr "动态域名服务"
 
 msgid "DDNSox"
 msgstr "动态域名服务"
+
+msgid "TTL must be an integer of at least 60 seconds."
+msgstr "TTL 必须是不小于 60 秒的整数。"
+
+msgid "Force interval must be a non-negative integer."
+msgstr "强制更新间隔必须是非负整数。"
+
+msgid "Proxy URL must start with http://, https://, socks5://, or socks5h://."
+msgstr "代理地址必须以 http://、https://、socks5:// 或 socks5h:// 开头。"
+
+msgid "Custom DNS must be a valid IP address or https:// DoH URL."
+msgstr "自定义 DNS 必须是有效的 IP 地址或 https:// DoH 地址。"
+
+msgid "Failed to refresh status."
+msgstr "刷新状态失败。"
+
+msgid "URL must start with http:// or https://."
+msgstr "URL 必须以 http:// 或 https:// 开头。"
+
+msgid "DoH server URL must start with https://."
+msgstr "DoH 服务器地址必须以 https:// 开头。"
+
+msgid "Failed to load logs."
+msgstr "加载日志失败。"

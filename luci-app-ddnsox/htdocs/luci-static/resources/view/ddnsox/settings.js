@@ -15,6 +15,7 @@ return view.extend({
 
 	render: function(res) {
 		var overview = res[1] || {};
+		var hasLegacy = !!overview.has_legacy_config;
 		var styleEl = ddnsox.injectStyles();
 
 		var m = new form.Map('ddnsox', _('Dynamic DNSox') + ' - ' + _('Settings'),
@@ -42,15 +43,32 @@ return view.extend({
 			_('Query the domain authoritative nameserver directly if DoH upstream servers fail.'));
 		o.rmempty = false;
 
+		var validateHttpUrl = function(section_id, value) {
+			if (!value || value === '')
+				return true;
+			if (!/^https?:\/\/\S+$/i.test(String(value).trim()))
+				return _('URL must start with http:// or https://.');
+			return true;
+		};
+
 		o = s2.option(form.DynamicList, 'doh_servers', _('DoH Verification Servers'),
 			_('Used to verify live DNS records without trusting local port 53 cache or fake-ip.'));
+		o.validate = function(section_id, value) {
+			if (!value || value === '')
+				return true;
+			if (!/^https:\/\/\S+$/i.test(String(value).trim()))
+				return _('DoH server URL must start with https://.');
+			return true;
+		};
 
 		o = s2.option(form.DynamicList, 'public_ip_urls_v4', _('Public IPv4 Probe URLs'),
 			_('Fallback endpoints when the WAN interface is behind CGNAT or private IPv4.'));
+		o.validate = validateHttpUrl;
 
 		o = s2.option(form.DynamicList, 'public_ip_urls_v6', _('Public IPv6 Probe URLs'));
+		o.validate = validateHttpUrl;
 
-		// Card 3: Logging & Legacy Migration
+		// Card 3: Logging
 		var s3 = m.section(form.NamedSection, 'global', 'global', _('Logging & Maintenance'));
 		s3.addremove = false;
 
@@ -64,19 +82,49 @@ return view.extend({
 		o.datatype = 'range(50, 2000)';
 		o.placeholder = '300';
 
-		if (overview.has_legacy_config) {
-			var btn = s3.option(form.Button, '_migrate', _('Import /etc/config/ddns'));
-			btn.inputtitle = _('Migrate Legacy Rules');
-			btn.inputstyle = 'action';
-			btn.onclick = function() {
-				return ddnsox.rpc.migrateLegacy(false).then(function(r) {
-					ui.addNotification(null, E('p', {},
-						_('Migrated %d rule(s) from legacy /etc/config/ddns.').format(r.migrated || 0)), 'info');
+		function enhanceSettingsMap(mapNode) {
+			if (!mapNode) return mapNode;
+			var existing = mapNode.querySelector('#ddnsox_legacy_banner');
+			if (hasLegacy && !existing) {
+				var migBtn = E('button', {
+					type: 'button',
+					'class': 'cbi-button cbi-button-action'
+				}, _('Migrate Legacy Rules'));
+				migBtn.addEventListener('click', function() {
+					migBtn.disabled = true;
+					ddnsox.rpc.migrateLegacy(false).then(function(r) {
+						hasLegacy = false;
+						var bar = mapNode.querySelector('#ddnsox_legacy_banner');
+						if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
+						ddnsox.showToast(_('Migrated %d rule(s) from legacy /etc/config/ddns.').format(r.migrated || 0), 'ok');
+					}).catch(function(err) {
+						migBtn.disabled = false;
+						ddnsox.showToast((err && err.message) ? err.message : String(err || _('Error')), 'error');
+					});
 				});
-			};
+
+				var banner = E('div', { id: 'ddnsox_legacy_banner', 'class': 'ddnsox-note' }, [
+					E('span', {}, _('Legacy /etc/config/ddns detected. Click to migrate existing rules.')),
+					migBtn
+				]);
+				var firstSection = mapNode.querySelector('.cbi-section');
+				if (firstSection && firstSection.parentNode)
+					firstSection.parentNode.insertBefore(banner, firstSection);
+				else
+					mapNode.appendChild(banner);
+			}
+			return mapNode;
 		}
 
+		var origRenderContents = m.renderContents.bind(m);
+		m.renderContents = function() {
+			return origRenderContents().then(function(node) {
+				return enhanceSettingsMap(node);
+			});
+		};
+
 		return m.render().then(function(mapEl) {
+			enhanceSettingsMap(mapEl);
 			var wrap = E('div', { id: 'cbi-ddnsox', 'class': 'ddnsox-settings-wrap' }, [mapEl]);
 			return E('div', {}, [styleEl, wrap].filter(Boolean));
 		});

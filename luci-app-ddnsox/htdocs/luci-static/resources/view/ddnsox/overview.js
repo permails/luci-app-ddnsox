@@ -87,6 +87,8 @@ return view.extend({
 		}, running ? _('Stop DDNS') : _('Start DDNS'));
 		toggleBtn.addEventListener('click', function() {
 			var nextAct = running ? 'stop' : 'start';
+			self._actionBusy = true;
+			if (self._refreshGate) self._refreshGate.invalidate();
 			toggleBtn.disabled = true;
 			toggleBtn.textContent = (running ? _('Stop DDNS') : _('Start DDNS')) + '...';
 			ddnsox.rpc.serviceAction(nextAct).then(function(res) {
@@ -94,11 +96,13 @@ return view.extend({
 					return Promise.reject(new Error(res.error || _('Error')));
 				return new Promise(function(resolve) { setTimeout(resolve, 900); });
 			}).then(function() {
+				self._actionBusy = false;
 				return self.refreshOverview();
 			}).then(function() {
 				self.showActionStatus(running ? (_('Stop DDNS') + ': ' + _('Stopped')) : (_('Start DDNS') + ': ' + _('Running')), 'ok');
 				setTimeout(function() { self.refreshOverview(); }, 900);
 			}).catch(function(err) {
+				self._actionBusy = false;
 				toggleBtn.disabled = false;
 				toggleBtn.textContent = running ? _('Stop DDNS') : _('Start DDNS');
 				self.showActionStatus((err && err.message) ? err.message : String(err || _('Error')), 'error');
@@ -110,6 +114,8 @@ return view.extend({
 			'class': 'cbi-button cbi-button-neutral'
 		}, _('Restart DDNS'));
 		restartBtn.addEventListener('click', function() {
+			self._actionBusy = true;
+			if (self._refreshGate) self._refreshGate.invalidate();
 			restartBtn.disabled = true;
 			restartBtn.textContent = _('Restart DDNS') + '...';
 			ddnsox.rpc.serviceAction('restart').then(function(res) {
@@ -117,10 +123,12 @@ return view.extend({
 					return Promise.reject(new Error(res.error || _('Error')));
 				return new Promise(function(resolve) { setTimeout(resolve, 1000); });
 			}).then(function() {
+				self._actionBusy = false;
 				return self.refreshOverview();
 			}).then(function() {
 				self.showActionStatus(_('Restart DDNS') + ': ' + _('Running'), 'ok');
 			}).catch(function(err) {
+				self._actionBusy = false;
 				restartBtn.disabled = false;
 				restartBtn.textContent = _('Restart DDNS');
 				self.showActionStatus((err && err.message) ? err.message : String(err || _('Error')), 'error');
@@ -133,17 +141,23 @@ return view.extend({
 			disabled: !running || rules.length === 0 ? true : null
 		}, _('Sync All'));
 		syncAllBtn.addEventListener('click', function() {
+			self._actionBusy = true;
 			syncAllBtn.disabled = true;
 			syncAllBtn.textContent = _('Syncing...');
 			ddnsox.rpc.triggerSync('', true).then(function(res) {
 				if (res && res.accepted)
 					self.showActionStatus(_('Triggered immediate sync for all rules.'), 'info');
 				setTimeout(function() { self.refreshOverview(); }, 700);
+			}).catch(function(err) {
+				self.showActionStatus((err && err.message) ? err.message : String(err || _('Error')), 'error');
 			}).finally(function() {
+				self._actionBusy = false;
 				syncAllBtn.disabled = false;
 				syncAllBtn.textContent = _('Sync All');
 			});
 		});
+
+		var toolbarBtns = running ? [toggleBtn, restartBtn, syncAllBtn] : [toggleBtn, syncAllBtn];
 
 		var v4Text = v4.ip ? (v4.ip + (v4.interface ? ' (' + v4.interface + ')' : '')) : _('Unavailable');
 		var v6Text = v6.ip ? (v6.ip + (v6.interface ? ' (' + v6.interface + ')' : '')) : _('None');
@@ -222,7 +236,7 @@ return view.extend({
 				E('div', { 'class': 'ddnsox-panel-head', style: 'margin-bottom:0 !important' }, [
 					E('span', {}, _('Information'))
 				]),
-				E('div', { 'class': 'ddnsox-toolbar' }, [toggleBtn, restartBtn, syncAllBtn])
+				E('div', { 'class': 'ddnsox-toolbar' }, toolbarBtns)
 			]),
 			cards
 		].concat(notes));
@@ -408,12 +422,49 @@ return view.extend({
 		saveBtn.addEventListener('click', function() {
 			credRefs.forEach(function(item) { credValues[item.key] = item.ref.flush(); });
 			var domain = domainInput.value.trim().toLowerCase().replace(/@/g, '.');
-			if (!domain || domain.indexOf('.') === -1) {
+			var ttlRaw = ttlInput.value.trim();
+			var forceRaw = forceIntInput.value.trim();
+			var proxyVal = proxyInput.value.trim();
+			var dnsVal = dnsServerInput.value.trim();
+
+			[domainInput, ttlInput, forceIntInput, proxyInput, dnsServerInput].forEach(function(el) {
+				el.classList.remove('cbi-input-invalid');
+			});
+
+			if (!domain || !/^[a-z0-9*]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i.test(domain)) {
+				domainInput.classList.add('cbi-input-invalid');
 				banner.textContent = _('Please enter a valid domain name.');
 				banner.style.display = 'block';
 				return;
 			}
+			var ttlNum = Number(ttlRaw);
+			if (ttlRaw === '' || !/^\d+$/.test(ttlRaw) || ttlNum < 60) {
+				ttlInput.classList.add('cbi-input-invalid');
+				banner.textContent = _('TTL must be an integer of at least 60 seconds.');
+				banner.style.display = 'block';
+				return;
+			}
+			var forceNum = Number(forceRaw);
+			if (forceRaw === '' || !/^\d+$/.test(forceRaw) || forceNum < 0) {
+				forceIntInput.classList.add('cbi-input-invalid');
+				banner.textContent = _('Force interval must be a non-negative integer.');
+				banner.style.display = 'block';
+				return;
+			}
+			if (proxyVal && !/^(https?|socks5h?):\/\/\S+$/i.test(proxyVal)) {
+				proxyInput.classList.add('cbi-input-invalid');
+				banner.textContent = _('Proxy URL must start with http://, https://, socks5://, or socks5h://.');
+				banner.style.display = 'block';
+				return;
+			}
+			if (dnsVal && !/^https:\/\/\S+$/i.test(dnsVal) && !/^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(dnsVal) && !/^\[?[0-9a-f:]+\]?(:\d+)?$/i.test(dnsVal)) {
+				dnsServerInput.classList.add('cbi-input-invalid');
+				banner.textContent = _('Custom DNS must be a valid IP address or https:// DoH URL.');
+				banner.style.display = 'block';
+				return;
+			}
 
+			banner.style.display = 'none';
 			saveBtn.disabled = true;
 			saveBtn.textContent = _('Saving...');
 
@@ -448,12 +499,11 @@ return view.extend({
 		});
 
 		var tabs = isNew ? [tabBasic, tabAdv] : [tabBasic, tabAdv, tabLog];
+		var modalBody = E('div', { 'class': 'ddnsox-modal-body' }, [basicPane, advPane, logPane]);
 		var modal = ui.showModal(isNew ? _('Add new services...') : _('Configure: %s').format(sec.domain || ruleId), [
 			banner,
 			E('div', { 'class': 'ddnsox-modal-tabs' }, tabs),
-			basicPane,
-			advPane,
-			logPane,
+			modalBody,
 			E('div', { 'class': 'button-row right' }, [cancelBtn, saveBtn])
 		]);
 		if (modal) modal.classList.add('ddnsox-modal');
@@ -616,16 +666,30 @@ return view.extend({
 
 	refreshOverview: function() {
 		var self = this;
+		var statusBox = document.getElementById('ddnsox_status_panel');
+		if (!statusBox || !statusBox.isConnected)
+			return Promise.resolve();
+		if (self._actionBusy)
+			return Promise.resolve();
+		if (!self._refreshGate)
+			self._refreshGate = ddnsox.createRequestGate();
+		var ticket = self._refreshGate.next();
+
 		return Promise.all([
 			ddnsox.rpc.getOverview(),
 			ddnsox.rpc.getProviders(),
 			ddnsox.rpc.getInterfaces().catch(function() { return { interface: [] }; })
 		]).then(function(res) {
+			if (!self._refreshGate.isLatest(ticket) || self._actionBusy)
+				return;
+			var curStatusBox = document.getElementById('ddnsox_status_panel');
+			if (!curStatusBox || !curStatusBox.isConnected)
+				return;
+
 			var data = res[0] || {};
 			var providers = (res[1] && res[1].providers) || [];
 			var interfaces = (res[2] && res[2].interface) || [];
 			var badge = document.getElementById('ddnsox_service_badge');
-			var statusBox = document.getElementById('ddnsox_status_panel');
 			var tablesBox = document.getElementById('ddnsox_tables_box');
 			var running = !!(data.daemon && data.daemon.running);
 
@@ -633,22 +697,24 @@ return view.extend({
 				badge.className = 'ddnsox-dot ' + (running ? 'ddnsox-pill-ok' : 'ddnsox-pill-err');
 				badge.textContent = running ? _('Running') : _('Stopped');
 			}
-			if (statusBox) {
-				try {
-					var nextGlobal = self.renderGlobalSection(data);
-					statusBox.innerHTML = '';
-					statusBox.appendChild(nextGlobal);
-				} catch (e) {}
-			}
+			try {
+				var nextGlobal = self.renderGlobalSection(data);
+				curStatusBox.innerHTML = '';
+				curStatusBox.appendChild(nextGlobal);
+			} catch (e) {}
 			var modalOpen = document.body.classList.contains('modal-overlay-active') &&
 				!!document.querySelector('#modal_overlay > .modal.ddnsox-modal');
-			if (tablesBox && !modalOpen) {
+			if (tablesBox && tablesBox.isConnected && !modalOpen) {
 				try {
 					var nextTable = self.renderServicesTable(data, providers, interfaces);
 					tablesBox.innerHTML = '';
 					tablesBox.appendChild(nextTable);
 				} catch (e) {}
 			}
+		}).catch(function(err) {
+			if (!self._refreshGate.isLatest(ticket))
+				return;
+			self.showActionStatus((err && err.message) ? err.message : _('Failed to refresh status.'), 'error');
 		});
 	},
 
@@ -660,13 +726,22 @@ return view.extend({
 		var running = !!(data.daemon && data.daemon.running);
 		var styleEl = ddnsox.injectStyles();
 
+		self._refreshGate = ddnsox.createRequestGate();
+		self._refreshInFlight = false;
+		self._actionBusy = false;
+
 		var statusPanel = E('div', { id: 'ddnsox_status_panel', 'class': 'ddnsox-outer-box' },
 			this.renderGlobalSection(data));
 		var tablesBox = E('div', { id: 'ddnsox_tables_box', 'class': 'ddnsox-outer-box' },
 			this.renderServicesTable(data, providers, interfaces));
 
 		poll.add(function() {
-			return self.refreshOverview();
+			if (!statusPanel.isConnected || self._refreshInFlight || self._actionBusy)
+				return;
+			self._refreshInFlight = true;
+			return self.refreshOverview().finally(function() {
+				self._refreshInFlight = false;
+			});
 		}, 5);
 
 		return E('div', { id: 'cbi-ddnsox' }, [
